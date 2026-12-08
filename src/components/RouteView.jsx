@@ -44,6 +44,7 @@ import { isRouteEligible, statusBucketForSite } from '../utils/mapColors'
 import { haversineMiles, buildRoutePlan, pepTalkFor, formatDriveMinutes, opsWindowFor, directFitsToday } from '../utils/routePlanner'
 import { getMeta, setMeta } from '../utils/db'
 import { centralDateStr, addDaysToDateStr } from '../utils/centralTime'
+import { useMapFilters, matchesMapFilters, countActiveFilters } from '../utils/mapFilters'
 
 // ── Numbered SVG marker ──────────────────────────────────────────────────────
 
@@ -99,6 +100,10 @@ function dateStrForDay(day) {
 }
 
 export default function RouteView({ sites = [], eodSubmittedToday = false }) {
+  // Map-tab filters (structure / due date / status) also narrow which sites the route
+  // checklist offers. Read from the same saved filters the Map tab writes.
+  const { filters: mapFilters, clearFilters: clearMapFilters } = useMapFilters('pilot')
+  const mapFilterCount = countActiveFilters(mapFilters)
   const mapRef = useRef(null)
   const mapInst = useRef(null)
   const tileLayerRef = useRef(null)
@@ -246,7 +251,7 @@ export default function RouteView({ sites = [], eodSubmittedToday = false }) {
 
   function buildChecklist(day, lat, lng, preselectIds) {
     const { opsStart, opsEnd } = opsWindowFor(dateForDay(day), lat, lng)
-    const allEligible = sites.filter(isRouteEligible)
+    const allEligible = sites.filter(isRouteEligible).filter(s => matchesMapFilters(s, mapFilters))
     // Only list sites actually reachable within the target day's ops window —
     // a straight-line drive from here plus a full collection has to finish
     // before it closes. Sites too far away just don't show up on the
@@ -388,6 +393,12 @@ export default function RouteView({ sites = [], eodSubmittedToday = false }) {
         <div className="route-state route-idle">
           <p className="route-idle-title">No route planned yet {dayLabel === 'today' ? 'today' : 'for tomorrow'}.</p>
           <p className="route-idle-sub">Check off which of your sites you can actually hit, and we'll build the route.</p>
+          {mapFilterCount > 0 && (
+            <p className="route-idle-sub route-filter-note">
+              Map filters are on ({mapFilterCount}) — only matching sites will be listed.{' '}
+              <button type="button" className="route-checklist-link" onClick={clearMapFilters}>Clear filters</button>
+            </p>
+          )}
           {active.error && <p className="route-state-error">{active.error}</p>}
           <button className="btn-primary" onClick={() => handlePlan(planningDay)}>
             {planningDay === 'tomorrow' ? "Plan Tomorrow's Route" : 'Plan My Route'}
@@ -426,6 +437,11 @@ export default function RouteView({ sites = [], eodSubmittedToday = false }) {
           <button className="route-checklist-link" onClick={() => selectNone(planningDay)}>Clear</button>
           <button className="route-checklist-link route-checklist-cancel" onClick={() => cancelChecklist(planningDay)}>Cancel</button>
         </div>
+        {mapFilterCount > 0 && (
+          <div className="route-checklist-note">
+            Map filters are on ({mapFilterCount}) — only matching sites are listed. Cancel and clear the filters on the Map tab to see all of your sites.
+          </div>
+        )}
         {active.checklistFilteredCount > 0 && (
           <div className="route-checklist-note">
             {active.checklistFilteredCount} other assigned site{active.checklistFilteredCount === 1 ? '' : 's'} hidden — too far to reach within {dayLabel === 'tomorrow' ? "tomorrow's daylight window" : "today's remaining daylight"}.

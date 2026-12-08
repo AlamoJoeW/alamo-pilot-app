@@ -196,7 +196,7 @@ export function isRouteEligible(site) {
 const URGENCY_WINDOW_DAYS = 5
 const URGENCY_PX_PER_DAY = 2
 
-function isCollectedSite(site) {
+export function isCollectedSite(site) {
   if (appOverrideActive(site)) return !!site.collectedApp
   return statusBucketForSite(site) === 'collected'
 }
@@ -207,4 +207,43 @@ export function urgencyBoostPx(site) {
   if (daysLeft === null || daysLeft > URGENCY_WINDOW_DAYS) return 0
   const stepsIn = URGENCY_WINDOW_DAYS - Math.max(daysLeft, 0) + 1
   return stepsIn * URGENCY_PX_PER_DAY
+}
+
+// ── Map filter status key (Filters sheet, Map + Admin map + Route tab) ─────────
+//
+// One status per site for the Filters sheet, derived the same way the pin color
+// is: a pilot's in-app update from the last 24h wins, otherwise Airtable's Map
+// Color decides, otherwise the pilot's own checkboxes. Keys match STATUS_OPTIONS
+// in mapFilters.js.
+const FILTER_STATUS_BY_MAP_COLOR = {
+  'Remaining': 'remaining',
+  'COA Approved and attached': 'remaining',
+  'Remaining Further Coordination Required': 'coordination',
+  'Waiting on a COA': 'coordination',
+  'Not Authorized for inspection yet': 'coordination',
+  'SBA Site Waiting on Authorization': 'coordination',
+  'Ready But Not Assigned': 'coordination',
+  'Bird Site': 'coordination',
+  'Partial': 'partial',
+  'Partial Further Coordination Required': 'partial',
+  'MOB FEE': 'mob',
+  'Refly': 'refly',
+  'Refly Further Coordination Required': 'refly',
+  'Collected': 'collected',
+  'COLLECTED': 'collected',
+  'No further visits required': 'collected',
+  'Cancelled by customer': 'closed',
+  'Too Tall': 'closed',
+}
+
+const FILTER_STATUS_BY_PILOT_BUCKET = {
+  collected: 'collected',
+  partial: 'partial',
+  mob: 'mob',
+  none: 'remaining',
+}
+
+export function statusFilterKeyForSite(site) {
+  if (appOverrideActive(site)) return FILTER_STATUS_BY_PILOT_BUCKET[pilotStatusBucket(site)]
+  return FILTER_STATUS_BY_MAP_COLOR[site.mapColor] || FILTER_STATUS_BY_PILOT_BUCKET[pilotStatusBucket(site)]
 }

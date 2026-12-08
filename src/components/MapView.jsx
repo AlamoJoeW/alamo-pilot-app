@@ -8,6 +8,8 @@ import { formatCentralTime, isAddedToday } from '../utils/centralTime'
 import { formatDateOnly } from '../utils/formatDate'
 import { matchesSearch } from '../utils/searchSites'
 import { fetchTfrs } from '../utils/api'
+import { useMapFilters, matchesMapFilters, countActiveFilters, applyDimToMarker, makeClusterIconCreator } from '../utils/mapFilters'
+import { FilterButton, FilterChip, FilterSheet } from './MapFilters'
 
 // A site is flagged "refly" from either the office REFLY checkbox or the Map
 // Color already saying so (see mapColors.js MAP_COLOR_NOT_DONE) — same check
@@ -58,6 +60,15 @@ export default function MapView({ sites, onSelect, highlightedSiteId }) {
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [airspaceOn, setAirspaceOn] = useState(false)
   const [mapSearch, setMapSearch] = useState('')
+  // Structure / due date / status filters — non-matching pins are dimmed (see utils/mapFilters.js).
+  // Saved on the device so they survive closing the app. filtersRef lets the marker-build and
+  // cluster-icon code read the latest filters without re-running their effects.
+  const { filters, setFilters, clearFilters } = useMapFilters('pilot')
+  const [filterOpen, setFilterOpen] = useState(false)
+  const filtersRef = useRef(filters)
+  filtersRef.current = filters
+  const wasFilteringRef = useRef(false)
+  const activeFilterCount = countActiveFilters(filters)
   const [mapZoom, setMapZoom] = useState(8) // tracked so the airspace effect can gate on AIRSPACE_MIN_ZOOM without relying solely on esri-leaflet's internal zoom handling
   const airspaceLayerRef = useRef(null) // esri-leaflet FeatureLayer, created lazily on first toggle-on
   const tfrLayerRef = useRef(null) // Leaflet GeoJSON layer of current FAA TFRs, created lazily on first toggle-on
@@ -103,7 +114,7 @@ export default function MapView({ sites, onSelect, highlightedSiteId }) {
     // Uses the `clustered` state's initial value (true by default) — the
     // swap effect below takes over from here whenever the toggle changes.
     const clusterGroup = clustered && L.markerClusterGroup
-      ? L.markerClusterGroup({ chunkedLoading: true })
+      ? L.markerClusterGroup({ chunkedLoading: true, iconCreateFunction: makeClusterIconCreator(() => filtersRef.current) })
       : L.layerGroup() // graceful fallback if the plugin script hasn't loaded
     clusterGroup.addTo(map)
     clusterGroupRef.current = clusterGroup
@@ -134,7 +145,7 @@ export default function MapView({ sites, onSelect, highlightedSiteId }) {
     if (oldGroup) map.removeLayer(oldGroup)
 
     const newGroup = clustered && L.markerClusterGroup
-      ? L.markerClusterGroup({ chunkedLoading: true })
+      ? L.markerClusterGroup({ chunkedLoading: true, iconCreateFunction: makeClusterIconCreator(() => filtersRef.current) })
       : L.layerGroup()
 
     const allMarkers = Array.from(markersRef.current.values()).map(e => e.marker)
@@ -401,12 +412,18 @@ export default function MapView({ sites, onSelect, highlightedSiteId }) {
           const baseIcon = makeSiteIcon(color, site.pinIcon, 24, false, isNew, boost)
           const highlightIcon = makeSiteIcon(color, site.pinIcon, 24, true, isNew, boost)
           const marker = L.marker([site.lat, site.lng], { icon: isHighlighted ? highlightIcon : baseIcon })
+          applyDimToMarker(marker, countActiveFilters(filtersRef.current) > 0 && !matchesMapFilters(site, filtersRef.current))
           const entry = { marker, baseIcon, highlightIcon, tooltipHtml, iconSig, lat: site.lat, lng: site.lng, currentSite: site }
 
           // Closes over `entry` (stable object reference), not `site` — so as
           // the diff updates entry.currentSite on later passes, a click always
           // reports the latest data without needing to rebind the listener.
-          marker.on('click', () => onSelect(entry.currentSite))
+          // Dimmed (filtered-out) pins ignore taps and don't show hover tooltips, unless
+          // the pilot jumped to one via search (highlighted).
+          marker.on('click', () => { if (marker.__mfDim) return; onSelect(entry.currentSite) })
+          marker.on('tooltipopen', () => {
+            if (marker.__mfDim && highlightedRef.current !== entry.currentSite.id) marker.closeTooltip()
+          })
           marker.bindTooltip(tooltipHtml, isHighlighted
             ? { direction: 'top', offset: [0, -8], permanent: true }
             : { direction: 'top', offset: [0, -8] })
@@ -474,6 +491,21 @@ export default function MapView({ sites, onSelect, highlightedSiteId }) {
     applyHighlight(highlightedSiteId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [highlightedSiteId])
+
+  // Re-dims every pin whenever the filters change or a site's data changes (e.g. a pilot just
+  // marked one Collected). Runs after the marker diff effect above, so entry.currentSite is
+  // already up to date. Cluster bubbles are refreshed so their counts/fade match.
+  useEffect(() => {
+    const filtering = countActiveFilters(filters) > 0
+    for (const entry of markersRef.current.values()) {
+      applyDimToMarker(entry.marker, filtering && !matchesMapFilters(entry.currentSite, filters))
+    }
+    const group = clusterGroupRef.current
+    if ((filtering || wasFilteringRef.current) && group && typeof group.refreshClusters === 'function') {
+      group.refreshClusters()
+    }
+    wasFilteringRef.current = filtering
+  }, [filters, sites])
 
   function hideLocation() {
     if (locateMarkerRef.current) {
@@ -578,6 +610,7 @@ export default function MapView({ sites, onSelect, highlightedSiteId }) {
               ✕
             </button>
           )}
+          <FilterButton activeCount={activeFilterCount} onClick={() => setFilterOpen(true)} />
         </div>
         {trimmedMapSearch && (
           <div className="map-search-results">
@@ -600,6 +633,15 @@ export default function MapView({ sites, onSelect, highlightedSiteId }) {
           </div>
         )}
       </div>
+      <FilterChip activeCount={activeFilterCount} onOpen={() => setFilterOpen(true)} onClear={clearFilters} />
+      <FilterSheet
+        open={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        filters={filters}
+        setFilters={setFilters}
+        onClear={clearFilters}
+        sites={sites}
+      />
       <button
         className={`map-fullscreen-btn`}
         onClick={toggleFullscreen}

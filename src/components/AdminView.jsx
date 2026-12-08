@@ -14,6 +14,8 @@ import { sortSites, SORT_OPTIONS } from '../utils/sortSites'
 import { formatDateOnly } from '../utils/formatDate'
 import { matchesSearch } from '../utils/searchSites'
 import AdminSiteDetail from './AdminSiteDetail'
+import { useMapFilters, matchesMapFilters, countActiveFilters, applyDimToMarker, makeClusterIconCreator } from '../utils/mapFilters'
+import { FilterButton, FilterChip, FilterSheet } from './MapFilters'
 
 const PILOT_COLORS = ['#3b82f6', '#a855f7', '#14b8a6', '#f59e0b', '#ec4899', '#84cc16', '#06b6d4', '#f43f5e']
 
@@ -98,6 +100,13 @@ export default function AdminView() {
   const [clustered, setClustered] = useState(true)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [mapSearch, setMapSearch] = useState('')
+  // Structure / due date / status filters for the Admin map (saved separately from the pilot map's).
+  const { filters, setFilters, clearFilters } = useMapFilters('admin')
+  const [filterOpen, setFilterOpen] = useState(false)
+  const filtersRef = useRef(filters)
+  filtersRef.current = filters
+  const wasFilteringRef = useRef(false)
+  const activeFilterCount = countActiveFilters(filters)
   // Radar overlay — same on-demand, pilot/admin-toggled, never-auto-refreshing
   // behavior as the pilot Map tab (see MapView.jsx's identical block): a
   // stale frame nobody asked to refresh is worse than no radar for a go/no-go
@@ -245,7 +254,7 @@ export default function AdminView() {
     map.on('zoomend', () => setMapZoom(map.getZoom()))
 
     const clusterGroup = clustered && L.markerClusterGroup
-      ? L.markerClusterGroup({ chunkedLoading: true })
+      ? L.markerClusterGroup({ chunkedLoading: true, iconCreateFunction: makeClusterIconCreator(() => filtersRef.current) })
       : L.layerGroup()
     clusterGroup.addTo(map)
     clusterGroupRef.current = clusterGroup
@@ -275,7 +284,7 @@ export default function AdminView() {
     if (oldGroup) map.removeLayer(oldGroup)
 
     const newGroup = clustered && L.markerClusterGroup
-      ? L.markerClusterGroup({ chunkedLoading: true })
+      ? L.markerClusterGroup({ chunkedLoading: true, iconCreateFunction: makeClusterIconCreator(() => filtersRef.current) })
       : L.layerGroup()
 
     if (siteMarkersRef.current.length > 0) {
@@ -493,7 +502,11 @@ export default function AdminView() {
         `<strong>${site.siteId || 'Site'}</strong><br>Pilot: ${pilotNames}<br>${site.mapColor || ''}<br>${site.city || ''} ${site.state || ''}${forecastLine}${reflyLine}`,
         { direction: 'top', offset: [0, -8] }
       )
-      marker.on('click', () => setSelectedSite(site))
+      applyDimToMarker(marker, countActiveFilters(filtersRef.current) > 0 && !matchesMapFilters(site, filtersRef.current))
+      marker.__mfSite = site
+      // Dimmed (filtered-out) pins ignore taps and don't show hover tooltips.
+      marker.on('click', () => { if (marker.__mfDim) return; setSelectedSite(site) })
+      marker.on('tooltipopen', () => { if (marker.__mfDim) marker.closeTooltip() })
       toAdd.push(marker)
       siteMarkersRef.current.push(marker)
       siteMarkerByIdRef.current.set(site.id, marker)
@@ -502,6 +515,20 @@ export default function AdminView() {
     if (typeof clusterGroup.addLayers === 'function') clusterGroup.addLayers(toAdd)
     else toAdd.forEach(m => clusterGroup.addLayer(m))
   }, [visibleSites, hiddenPilotIds])
+
+  // Re-dims the existing site markers when the filters change (new markers pick up the current
+  // filters when they're built above), and refreshes cluster bubbles to match.
+  useEffect(() => {
+    const filtering = countActiveFilters(filters) > 0
+    for (const marker of siteMarkersRef.current) {
+      applyDimToMarker(marker, filtering && !matchesMapFilters(marker.__mfSite, filters))
+    }
+    const group = clusterGroupRef.current
+    if ((filtering || wasFilteringRef.current) && group && typeof group.refreshClusters === 'function') {
+      group.refreshClusters()
+    }
+    wasFilteringRef.current = filtering
+  }, [filters])
 
   // Redraw pilot markers
   useEffect(() => {
@@ -890,6 +917,7 @@ export default function AdminView() {
                 ✕
               </button>
             )}
+            <FilterButton activeCount={activeFilterCount} onClick={() => setFilterOpen(true)} />
           </div>
           {trimmedMapSearch && (
             <div className="map-search-results">
@@ -912,6 +940,15 @@ export default function AdminView() {
             </div>
           )}
         </div>
+        <FilterChip activeCount={activeFilterCount} onOpen={() => setFilterOpen(true)} onClear={clearFilters} />
+        <FilterSheet
+          open={filterOpen}
+          onClose={() => setFilterOpen(false)}
+          filters={filters}
+          setFilters={setFilters}
+          onClear={clearFilters}
+          sites={visibleSites}
+        />
         <button
           className="map-fullscreen-btn"
           onClick={toggleFullscreen}
