@@ -7,6 +7,7 @@ import SiteDetail from './components/SiteDetail'
 import AdminView from './components/AdminView'
 import ChangePassword from './components/ChangePassword'
 import EODReport from './components/EODReport'
+import ExpenseForm from './components/ExpenseForm'
 import Celebration from './components/Celebration'
 import { statusBucketForSite } from './utils/mapColors'
 import { exportSitesCsv } from './utils/exportSitesCsv'
@@ -59,6 +60,7 @@ export default function App() {
   const [pendingCount, setPendingCount] = useState(0)
   const [syncedAt, setSyncedAt] = useState(null)
   const [showEOD, setShowEOD] = useState(false)
+  const [showExpenses, setShowExpenses] = useState(false)
   // Easter egg: number of sites in the EOD just submitted, when it was more than 4.
   const [celebrateCount, setCelebrateCount] = useState(0)
   const [projectId, setProjectId] = useState(null)
@@ -748,6 +750,7 @@ export default function App() {
         </div>
         <img className="top-bar-logo" src="/alamo-logo.png" alt="Alamo Airborne" />
         <div className="top-bar-right">
+          <button className="icon-btn" onClick={() => setShowExpenses(true)} title="Submit an expense">$ Expense</button>
           <button className="icon-btn" onClick={sync} disabled={syncing} title="Sync">
             {syncing ? '⏳' : '⟳'}
           </button>
@@ -888,6 +891,15 @@ export default function App() {
           onPinIconChange={handlePinIconChange}
           onNotesSave={handleNotesSave}
           onAttachmentsChange={handleAttachmentsChange}
+        />
+      )}
+
+      {/* Expense form — submits to the separate Expense reports base */}
+      {showExpenses && (
+        <ExpenseForm
+          onClose={() => setShowExpenses(false)}
+          isOnline={isOnline}
+          onAuthExpired={() => { setShowExpenses(false); handleLogout() }}
         />
       )}
 

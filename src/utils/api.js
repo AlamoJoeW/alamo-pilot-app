@@ -331,3 +331,34 @@ export async function fetchAdminData() {
   }
   return res.json()
 }
+
+// ── Expenses (separate "Expense reports" Airtable base; server logic in api/_expenses.js) ──
+// Routed through /api/update-site to stay under Vercel's Hobby function cap.
+
+async function expenseRequest(body) {
+  const res = await fetch(`${BASE}/api/update-site`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    if (res.status === 401) throw new Error('AUTH_EXPIRED')
+    const err = new Error(data.error || (res.status === 413 ? 'Receipt image is too large' : 'Expense request failed'))
+    if (data.code) err.code = data.code
+    if (data.duplicate) err.duplicate = data.duplicate
+    throw err
+  }
+  return data
+}
+
+// → { projects, categories, expenses: [pilot's unpaid expenses] }
+export function fetchExpenses() {
+  return expenseRequest({ expenseAction: 'list' })
+}
+
+// expense = { date, category, projects[], vendor, what, cost, notes, receipt: {contentType, data}, allowDuplicate }
+// Rejects with err.code === 'DUPLICATE' (and err.duplicate) if it looks like a repeat.
+export function submitExpense(expense) {
+  return expenseRequest({ expenseAction: 'submit', expense })
+}

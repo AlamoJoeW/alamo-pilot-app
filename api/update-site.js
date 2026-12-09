@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken'
 import { signNote } from './_notes.js'
 import { airtablePatch, TABLES, FIELDS, BASE_ID, API_KEY, slimAttachments, PIN_ICON_APP_TO_AIRTABLE } from './_airtable.js'
 import { pilotFirstName } from './_notes.js'
+import { handleExpense } from './_expenses.js'
 
 function verifyToken(req) {
   const auth = req.headers.authorization || ''
@@ -63,6 +64,11 @@ export default async function handler(req, res) {
   }
 
   const { recordId, recordIds, action, notes, pinIcon, attachment, removeAttachmentId } = req.body || {}
+
+  // Expense reports live in a separate Airtable base — see api/_expenses.js.
+  // Routed through this function (not its own api/ file) to stay under Vercel's
+  // 12-function Hobby limit.
+  if (req.body?.expenseAction) return handleExpense(req, res, pilot)
 
   // Shape 5 — add an image to the site's note attachments (Airtable's direct
   // upload endpoint; appends to the field). Returns the full updated list.
